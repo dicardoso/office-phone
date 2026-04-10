@@ -22,6 +22,7 @@ export default function Home() {
   };
 
   const handleJoinRoom = () => {
+    console.log(nickname, roomCode)
     if (!nickname || !roomCode) return alert("Digite um apelido e o código da sala!");
     saveNick();
     router.push(`/room/${roomCode.toUpperCase()}`);

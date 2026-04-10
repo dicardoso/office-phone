@@ -3,26 +3,54 @@ import { parse } from "url";
 import next from "next";
 import { Server } from "socket.io";
 import sanitizeHtml from "sanitize-html";
+import os from "os";
 
 const dev = process.env.NODE_ENV !== "production";
-const hostname = "localhost";
+const hostname = "0.0.0.0";
 const port = 3000;
 
 const app = next({ dev });
 const handle = app.getRequestHandler();
 
-interface Player { 
-  id: string; // Current Socket ID
-  playerId: string; // Persistent ID
-  nickname: string; 
-  isHost: boolean; 
-  score: number; 
-  submitted: boolean; 
+// Helper to get local network IP
+function getLocalIp() {
+  const interfaces = os.networkInterfaces();
+  const candidates: string[] = [];
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name]!) {
+      if (iface.family === "IPv4" && !iface.internal) {
+        // Prioritize physical network IPs (172.16 is yours)
+        if (iface.address.startsWith("172.16")) return iface.address;
+        candidates.push(iface.address);
+      }
+    }
+  }
+  return candidates[0] || "localhost";
+}
+
+interface Player {
+  id: string;
+  playerId: string;
+  nickname: string;
+  isHost: boolean;
+  score: number;
+  submitted: boolean;
 }
 interface Entry { type: "text" | "image"; content: string; authorId: string; authorNickname: string; }
 interface Chain { ownerId: string; ownerNickname: string; entries: Entry[]; }
 interface RoomSettings { writingTime: number; drawingTime: number; guessingTime: number; }
-interface Room { id: string; players: Player[]; status: "LOBBY" | "WRITING" | "DRAWING" | "GUESSING" | "RESULTS"; round: number; chains: Chain[]; settings: RoomSettings; timer: number; }
+
+interface Room {
+  id: string;
+  players: Player[];
+  status: "LOBBY" | "WRITING" | "DRAWING" | "GUESSING" | "RESULTS";
+  round: number;
+  chains: Chain[];
+  settings: RoomSettings;
+  timer: number;
+  revealIndex: number; // Current chain index being shown
+  stepIndex: number;   // Current entry index within that chain
+}
 
 const rooms = new Map<string, Room>();
 const roomTimers = new Map<string, NodeJS.Timeout>();
@@ -73,6 +101,8 @@ app.prepare().then(() => {
     if (!room) return;
     if (room.round >= room.players.length) {
       room.status = "RESULTS";
+      room.revealIndex = 0;
+      room.stepIndex = 0;
       stopTimer(roomId);
     } else {
       room.round++;
@@ -103,39 +133,48 @@ app.prepare().then(() => {
   io.on("connection", (socket) => {
     socket.on("join-room", ({ roomId, nickname, playerId }) => {
       const sanitizedNick = sanitize(nickname).substring(0, 15) || "Jogador";
-      
-      if (!rooms.has(roomId)) {
-        rooms.set(roomId, { id: roomId, players: [], status: "LOBBY", round: 0, chains: [], timer: 0, settings: { writingTime: 60, drawingTime: 120, guessingTime: 60 } });
-      }
-      
-      const room = rooms.get(roomId)!;
 
-      // Logic: Connect or Reconnect
+      if (!rooms.has(roomId)) {
+        rooms.set(roomId, { id: roomId, players: [], status: "LOBBY", round: 0, chains: [], timer: 0, revealIndex: 0, stepIndex: 0, settings: { writingTime: 60, drawingTime: 120, guessingTime: 60 } });
+      }
+
+      const room = rooms.get(roomId)!;
       const existingPlayerById = room.players.find(p => p.playerId === playerId);
-      
+
       if (existingPlayerById) {
-        // Reconnect: Update socket ID
         existingPlayerById.id = socket.id;
         socket.join(roomId);
         io.to(roomId).emit("room-update", room);
       } else {
-        // New Login: Check if nickname exists
         if (room.players.some(p => p.nickname.toLowerCase() === sanitizedNick.toLowerCase())) {
           socket.emit("join-error", "Este apelido já está em uso nesta sala!");
           return;
         }
-
         socket.join(roomId);
-        room.players.push({ 
-            id: socket.id, 
-            playerId,
-            nickname: sanitizedNick, 
-            isHost: room.players.length === 0, 
-            score: 0, 
-            submitted: false 
-        });
+        room.players.push({ id: socket.id, playerId, nickname: sanitizedNick, isHost: room.players.length === 0, score: 0, submitted: false });
         io.to(roomId).emit("room-update", room);
       }
+    });
+
+    socket.on("reveal-next", (roomId) => {
+      const room = rooms.get(roomId);
+      if (!room || room.status !== "RESULTS") return;
+
+      const host = room.players.find(p => p.id === socket.id);
+      if (!host?.isHost) return;
+
+      const currentChain = room.chains[room.revealIndex];
+      if (room.stepIndex < currentChain.entries.length) {
+        room.stepIndex++;
+      } else {
+        if (room.revealIndex < room.chains.length - 1) {
+          room.revealIndex++;
+          room.stepIndex = 0;
+        } else {
+          // All reveal finished? Optional: restart or just stay
+        }
+      }
+      io.to(roomId).emit("room-update", room);
     });
 
     socket.on("update-settings", ({ roomId, settings }) => {
@@ -159,34 +198,15 @@ app.prepare().then(() => {
       startTimer(roomId, room.settings.writingTime, () => autoSubmitPhase(roomId));
     });
 
-    socket.on("submit-turn", ({ roomId, content, type }) => {
-      const room = rooms.get(roomId);
-      if (!room) return;
-      const player = room.players.find(p => p.id === socket.id);
-      if (!player || player.submitted) return;
-      const playerIndex = room.players.findIndex(p => p.id === socket.id);
-      const chainIndex = (playerIndex + room.round - 1) % room.players.length;
-      room.chains[chainIndex].entries.push({ type, content: type === "text" ? sanitize(content) : content, authorId: socket.id, authorNickname: player.nickname });
-      player.submitted = true;
-      io.to(roomId).emit("room-update", room);
-      if (room.players.every(p => p.submitted)) { stopTimer(roomId); nextPhase(roomId); }
-    });
-
-    socket.on("disconnect", () => {
-      // We don't remove immediately on disconnect to allow for refreshes/reconnects
-      // We could add a timeout here, but for now we'll keep it simple: 
-      // Players are removed only if the room becomes empty OR after a long timeout (optional)
-      // Actually, for Gartic Phone, it's better to remove them after a short delay or if they specifically "Leave".
-      // But to fix the "refresh duplication", we'll just let the "join-room" handle it.
-      
-      // Let's implement a "Stale Player" cleanup: remove players that have been disconnected for > 15 seconds
-      rooms.forEach((room, roomId) => {
-        // We find the player with this socket.id
-        // We don't delete them immediately to avoid the "Refresh" duplication race condition.
-        // Instead, we just wait. If they don't reconnect with a new socket ID, they might be manually removed.
-      });
-    });
+    socket.on("disconnect", () => {});
   });
 
-  httpServer.listen(port, () => console.log(`> Ready on http://${hostname}:${port}`));
+  const ip = getLocalIp();
+  httpServer.listen(port, hostname, () => {
+    console.log("\n===========================================");
+    console.log(`🚀 OFFICE PHONE RODANDO NA REDE!`);
+    console.log(`🏠 Acesso Local: http://localhost:${port}`);
+    console.log(`🌐 Jogue com colegas: http://${ip}:${port}`);
+    console.log("===========================================\n");
+  });
 });

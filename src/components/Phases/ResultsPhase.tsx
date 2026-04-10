@@ -1,58 +1,97 @@
 "use client";
 
-import { useState } from "react";
+import { getSocket } from "@/lib/socket";
+import { useEffect, useState } from "react";
 
-interface ResultsPhaseProps {
-  chains: any[];
+interface Entry {
+  type: "text" | "image";
+  content: string;
+  authorNickname: string;
 }
 
-export default function ResultsPhase({ chains }: ResultsPhaseProps) {
-  const [currentChainIndex, setCurrentChainIndex] = useState(0);
-  const chain = chains[currentChainIndex];
+interface Chain {
+  ownerNickname: string;
+  entries: Entry[];
+}
+
+interface ResultsPhaseProps {
+  chains: Chain[];
+  revealIndex: number; // Index of the chain being shown
+  stepIndex: number;   // How many entries of that chain to show
+  isHost: boolean;
+  roomId: string;
+}
+
+export default function ResultsPhase({ chains = [], revealIndex = 0, stepIndex = 0, isHost, roomId }: ResultsPhaseProps) {
+  const currentChain = chains[revealIndex] || { ownerNickname: "Desconhecido", entries: [] };
+  const visibleEntries = currentChain.entries.slice(0, stepIndex);
+  
+  const handleNext = () => {
+    getSocket().emit("reveal-next", roomId);
+  };
+
+  const isComplete = revealIndex === chains.length - 1 && stepIndex >= currentChain.entries.length;
 
   return (
-    <div className="animate-fade" style={{ maxWidth: '800px', margin: '0 auto', width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
-        <h2 style={{ fontSize: '1.8rem' }}>Álbum de <span style={{ color: 'var(--secondary)' }}>{chain.ownerNickname}</span></h2>
-        <div style={{ display: 'flex', gap: '8px' }}>
-            <button 
-                className="btn" 
-                style={{ padding: '8px 16px' }}
-                disabled={currentChainIndex === 0}
-                onClick={() => setCurrentChainIndex(v => v - 1)}
-            >
-                Anterior
-            </button>
-            <button 
-                className="btn btn-primary" 
-                style={{ padding: '8px 16px' }}
-                disabled={currentChainIndex === chains.length - 1}
-                onClick={() => setCurrentChainIndex(v => v + 1)}
-            >
-                Próximo Álbum
-            </button>
-        </div>
+    <div className="phase-enter" style={{ maxWidth: '800px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '40px', paddingBottom: '100px' }}>
+      <div className="glass" style={{ padding: '40px', textAlign: 'center' }}>
+        <h2 style={{ fontSize: '1rem', color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '8px' }}>Álbum de</h2>
+        <h1 style={{ fontSize: '3rem', fontWeight: '900' }}>{currentChain.ownerNickname}</h1>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        {chain.entries.map((entry: any, index: number) => (
-          <div key={index} className="glass animate-fade" style={{ padding: '24px', animationDelay: `${index * 0.1}s` }}>
-            <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.4)', marginBottom: '12px' }}>
-                {entry.authorNickname} {index === 0 ? "começou com:" : index % 2 === 1 ? "desenhou:" : "palpitou:"}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+        {visibleEntries.map((entry, idx) => (
+          <div 
+            key={idx} 
+            className="glass animate-fade" 
+            style={{ 
+                padding: '32px', 
+                background: idx % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(99,102,241,0.05)',
+                animationDelay: '0.2s'
+            }}
+          >
+            <div style={{ fontSize: '0.8rem', opacity: 0.4, marginBottom: '16px', textTransform: 'uppercase' }}>
+                {entry.authorNickname} {entry.type === "text" ? "escreveu:" : "desenhou:"}
             </div>
-            {entry.type === 'text' ? (
-                <div style={{ fontSize: '1.5rem', fontWeight: '800', textAlign: 'center' }}>"{entry.content}"</div>
+            
+            {entry.type === "text" ? (
+                <div style={{ fontSize: '2rem', fontWeight: '800' }}>"{entry.content}"</div>
             ) : (
-                <div style={{ display: 'flex', justifyContent: 'center' }}>
-                    <img src={entry.content} alt="Arte" style={{ maxWidth: '100%', maxHeight: '400px', borderRadius: '8px' }} />
-                </div>
+                <img 
+                    src={entry.content} 
+                    alt="Desenho" 
+                    style={{ width: '100%', borderRadius: '12px', border: '1px solid var(--glass-border)' }} 
+                />
             )}
           </div>
         ))}
+
+        {stepIndex === 0 && (
+            <div style={{ textAlign: 'center', opacity: 0.3, padding: '40px' }}>
+                Aguardando a primeira revelação...
+            </div>
+        )}
       </div>
 
-      <div style={{ marginTop: '40px', textAlign: 'center' }}>
-        <button className="btn btn-primary" onClick={() => window.location.reload()}>Jogar Novamente</button>
+      {/* Host Controls */}
+      <div style={{ position: 'fixed', bottom: '40px', left: '0', width: '100%', display: 'flex', justifyContent: 'center', zIndex: 1000 }}>
+         {isHost ? (
+             <div className="glass" style={{ padding: '20px 40px', display: 'flex', gap: '20px', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.9rem', fontWeight: 'bold' }}>CONTROLE DO ANFITRIÃO</span>
+                <button 
+                  className="btn btn-primary" 
+                  onClick={handleNext}
+                  disabled={isComplete}
+                  style={{ minWidth: '150px' }}
+                >
+                    {stepIndex < currentChain.entries.length ? "REVELAR PRÓXIMO" : "PRÓXIMO ÁLBUM"}
+                </button>
+             </div>
+         ) : (
+             <div className="glass" style={{ padding: '12px 24px', fontSize: '0.9rem', opacity: 0.6 }}>
+                Aguardando o anfitrião revelar o próximo passo...
+             </div>
+         )}
       </div>
     </div>
   );

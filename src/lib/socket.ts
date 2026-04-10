@@ -4,7 +4,9 @@ let socket: Socket;
 
 export const getSocket = () => {
   if (!socket) {
-    socket = io(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000");
+    // Usa a origem atual da página (seu IP) para que o colega conecte no lugar certo
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    socket = io(origin);
   }
   return socket;
 };
