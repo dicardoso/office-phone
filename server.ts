@@ -71,6 +71,7 @@ app.prepare().then(() => {
 
   const io = new Server(httpServer, {
     cors: { origin: "*", methods: ["GET", "POST"] },
+    maxHttpBufferSize: 1e8, // 100 MB - Permite enviar desenhos grandes em telas HD
   });
 
   const stopTimer = (roomId: string) => {
@@ -135,7 +136,7 @@ app.prepare().then(() => {
       const sanitizedNick = sanitize(nickname).substring(0, 15) || "Jogador";
 
       if (!rooms.has(roomId)) {
-        rooms.set(roomId, { id: roomId, players: [], status: "LOBBY", round: 0, chains: [], timer: 0, revealIndex: 0, stepIndex: 0, settings: { writingTime: 60, drawingTime: 120, guessingTime: 60 } });
+        rooms.set(roomId, { id: roomId, players: [], status: "LOBBY", round: 0, chains: [], timer: 0, revealIndex: 0, stepIndex: 0, settings: { writingTime: 30, drawingTime: 30, guessingTime: 30 } });
       }
 
       const room = rooms.get(roomId)!;
@@ -198,7 +199,84 @@ app.prepare().then(() => {
       startTimer(roomId, room.settings.writingTime, () => autoSubmitPhase(roomId));
     });
 
-    socket.on("disconnect", () => {});
+    socket.on("submit-turn", ({ roomId, playerId, content, type }) => {
+      console.log(`[submit-turn] Event received! playerId=${playerId}, roomId=${roomId}, type=${type}`);
+      const room = rooms.get(roomId);
+      if (!room) {
+        console.log(`[submit-turn] Error: Room ${roomId} not found!`);
+        return;
+      }
+
+      const player = room.players.find(p => p.playerId === playerId);
+      if (!player) {
+        console.log(`[submit-turn] Error: Player not found for playerId ${playerId}. Existing players:`, room.players.map(p => ({ nick: p.nickname, pid: p.playerId })));
+        return;
+      }
+
+      if (player.submitted) {
+        console.log(`[submit-turn] Error: Player ${player.nickname} already submitted.`);
+        return;
+      }
+
+      const playerIndex = room.players.findIndex(p => p.playerId === playerId);
+      const chainIndex = (playerIndex + room.round - 1) % room.players.length;
+
+      try {
+        console.log(`[submit-turn] Content received. Length: ${content?.length}. Pushing to chain ${chainIndex}.`);
+        room.chains[chainIndex].entries.push({
+          type,
+          content: type === "text" ? sanitize(content) : content,
+          authorId: playerId,
+          authorNickname: player.nickname
+        });
+
+        player.submitted = true;
+        io.to(roomId).emit("room-update", room);
+
+        if (room.players.every(p => p.submitted)) {
+          console.log(`[submit-turn] All submitted. Proceeding to next phase.`);
+          stopTimer(roomId);
+          nextPhase(roomId);
+        }
+      } catch (err) {
+        console.log(`[submit-turn] CRITICAL ERROR:`, err);
+      }
+    });
+
+    socket.on("leave-room", (roomId) => {
+      const room = rooms.get(roomId);
+      if (!room) return;
+
+      room.players = room.players.filter(p => p.id !== socket.id);
+      if (room.players.length === 0) {
+        rooms.delete(roomId);
+      } else {
+        if (!room.players.some(p => p.isHost)) {
+          room.players[0].isHost = true;
+        }
+        io.to(roomId).emit("room-update", room);
+      }
+      socket.leave(roomId);
+    });
+
+    socket.on("rematch", (roomId) => {
+      const room = rooms.get(roomId);
+      if (!room || room.status !== "RESULTS") return;
+
+      const host = room.players.find(p => p.id === socket.id);
+      if (!host?.isHost) return;
+
+      room.status = "LOBBY";
+      room.round = 0;
+      room.chains = [];
+      room.timer = 0;
+      room.revealIndex = 0;
+      room.stepIndex = 0;
+      room.players.forEach(p => { p.submitted = false; });
+      io.to(roomId).emit("room-update", room);
+    });
+
+    socket.on("disconnect", () => { });
   });
 
   const ip = getLocalIp();

@@ -100,10 +100,16 @@ function RoomContent() {
   const handleStartGame = () => getSocket().emit("start-game", id);
   const handleSubmitTurn = (content: string, type: "text" | "image") => {
     setHasSubmitted(true);
-    getSocket().emit("submit-turn", { roomId: id, content, type });
+    getSocket().emit("submit-turn", { roomId: id, playerId: localPlayerId, content, type });
   };
   const handleUpdateSettings = (key: string, val: number) => {
     getSocket().emit("update-settings", { roomId: id, settings: { [key]: val } });
+  };
+  const handleLeaveRoom = () => {
+    if (confirm("Quer mesmo abandonar a sala?")) {
+        getSocket().emit("leave-room", id);
+        router.push("/");
+    }
   };
 
   if (showNameEntry) {
@@ -194,6 +200,7 @@ function RoomContent() {
                             COMEÇAR JOGO
                         </button>
                     )}
+                    <button className="btn" style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' }} onClick={handleLeaveRoom}>SAIR DA SALA</button>
                 </div>
             </div>
         </div>
@@ -231,6 +238,16 @@ function RoomContent() {
                 isHost={me.isHost} 
                 roomId={id} 
             />
+        )}
+        
+        {room.status !== "LOBBY" && (
+            <button 
+                className="btn" 
+                style={{ position: 'fixed', top: '24px', right: '24px', zIndex: 3000, background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444', fontSize: '0.8rem', padding: '8px 16px' }} 
+                onClick={handleLeaveRoom}
+            >
+                🏃‍♂️ Sair da Sala
+            </button>
         )}
     </main>
   );

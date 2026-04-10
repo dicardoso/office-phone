@@ -56,12 +56,16 @@ export default function ResultsPhase({ chains = [], revealIndex = 0, stepIndex =
             
             {entry.type === "text" ? (
                 <div style={{ fontSize: '2rem', fontWeight: '800' }}>"{entry.content}"</div>
-            ) : (
+            ) : entry.content ? (
                 <img 
                     src={entry.content} 
                     alt="Desenho" 
                     style={{ width: '100%', borderRadius: '12px', border: '1px solid var(--glass-border)' }} 
                 />
+            ) : (
+                <div style={{ fontSize: '1.5rem', fontWeight: 'bold', opacity: 0.6, padding: '40px 0', textAlign: 'center' }}>
+                    ⌛ Nenhum desenho rasconhado (Tempo esgotado!)
+                </div>
             )}
           </div>
         ))}
@@ -78,18 +82,27 @@ export default function ResultsPhase({ chains = [], revealIndex = 0, stepIndex =
          {isHost ? (
              <div className="glass" style={{ padding: '20px 40px', display: 'flex', gap: '20px', alignItems: 'center' }}>
                 <span style={{ fontSize: '0.9rem', fontWeight: 'bold' }}>CONTROLE DO ANFITRIÃO</span>
-                <button 
-                  className="btn btn-primary" 
-                  onClick={handleNext}
-                  disabled={isComplete}
-                  style={{ minWidth: '150px' }}
-                >
-                    {stepIndex < currentChain.entries.length ? "REVELAR PRÓXIMO" : "PRÓXIMO ÁLBUM"}
-                </button>
+                {isComplete ? (
+                    <button 
+                        className="btn" 
+                        onClick={() => getSocket().emit("rematch", roomId)}
+                        style={{ background: '#10b981', color: '#fff', fontWeight: 'bold', minWidth: '150px' }}
+                    >
+                        JOGAR NOVAMENTE 🔄
+                    </button>
+                ) : (
+                    <button 
+                      className="btn btn-primary" 
+                      onClick={handleNext}
+                      style={{ minWidth: '150px' }}
+                    >
+                        REVELAR PRÓXIMO
+                    </button>
+                )}
              </div>
          ) : (
              <div className="glass" style={{ padding: '12px 24px', fontSize: '0.9rem', opacity: 0.6 }}>
-                Aguardando o anfitrião revelar o próximo passo...
+                {isComplete ? "O anfitrião está decidindo se jogam novamente..." : "Aguardando o anfitrião revelar o próximo passo..."}
              </div>
          )}
       </div>
